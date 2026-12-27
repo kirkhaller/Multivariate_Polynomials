@@ -90,27 +90,23 @@ int LinearInterpolationProblem::get_degree() const {
 
 
 void LinearInterpolationProblem::update_lagranges_for_new_lagrange(const Lagrange &new_lagrange) {
-    Point new_point(new_lagrange.point);
     for (auto &lagrange : lagranges) {
         if (lagrange->is_set() && (lagrange->get_polynomial() != new_lagrange.get_polynomial())) {
-            double value = lagrange->evaluate(new_point);
+            double value = lagrange->polynomial_ptr->evaluate(new_lagrange.point);
             lagrange->polynomial_ptr->subtract_multiply(value, *new_lagrange.get_polynomial());
         }
     }
 }
 
 void LinearInterpolationProblem::update_errors_for_lagrange(const Lagrange &new_lagrange) {
-    std::vector<Multi_index> terms_to_erase;
-    for (auto &error : errors) {
-        double value = error.second->evaluate(new_lagrange.point);
-        error.second->subtract_multiply(value, *(new_lagrange.polynomial_ptr));
-        if (error.second->is_zero()) {
-            terms_to_erase.push_back(error.first);
+    for (auto it = errors.begin(); it != errors.end(); ) {
+        double value = it->second->evaluate(new_lagrange.point);
+        it->second->subtract_multiply(value, *(new_lagrange.polynomial_ptr));
+        if (it->second->is_zero()) {
+            it = errors.erase(it);
+        } else {
+            ++it;
         }
-    }
-
-    for (auto &term : terms_to_erase) {
-        errors.erase(term);
     }
 
 #ifndef NDEBUG

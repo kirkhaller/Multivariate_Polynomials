@@ -52,14 +52,12 @@ public:
     explicit Polynomial(const Polynomial *poly_in) {
         assert(poly_in != nullptr);
         coefficients = poly_in->coefficients;
-        describe();
     }
 
     explicit Polynomial(coefficient_t &map_in) {
         coefficients = map_in;
         std::sort(coefficients.begin(), coefficients.end(),
                   [](const auto &a, const auto &b) { return a.first < b.first; });
-        describe();
     }
 
     explicit Polynomial(const std::string &string_in);
@@ -140,24 +138,33 @@ public:
             return poly.set_coefficient(index, value);
         }
 
-        // operator functions
+        // operator functions (single lookup via find_term)
         double &operator+=(const double value) {
-            KBNSum sum(value);
-            double poly_coefficient = poly.get_coefficient(index);
-            sum.add(poly_coefficient);
-            return poly.set_coefficient(index, sum.value());
+            if (!poly.coefficients.empty() && poly.coefficients.front().first.dimension() != index.dimension())
+                throw std::invalid_argument("Exponent's dimensions mismatch rest of polynomial.");
+            auto it = poly.find_term(index);
+            if (it != poly.coefficients.end() && it->first == index) {
+                KBNSum sum(value);
+                sum.add(it->second);
+                it->second = sum.value();
+                return it->second;
+            }
+            return poly.coefficients.insert(it, {index, value})->second;
         }
 
         double &operator-=(const double value) {
-            KBNSum sum(-value);
-            double poly_coefficient = poly.get_coefficient(index);
-            sum.add(poly_coefficient);
-            return poly.set_coefficient(index, sum.value());
+            return operator+=(-value);
         }
 
         double &operator*=(const double value) {
-            double poly_coefficient = poly.get_coefficient(index);
-            return poly.set_coefficient(index, poly_coefficient * value);
+            if (!poly.coefficients.empty() && poly.coefficients.front().first.dimension() != index.dimension())
+                throw std::invalid_argument("Exponent's dimensions mismatch rest of polynomial.");
+            auto it = poly.find_term(index);
+            if (it != poly.coefficients.end() && it->first == index) {
+                it->second *= value;
+                return it->second;
+            }
+            return poly.coefficients.insert(it, {index, 0.0})->second;
         }
 
         bool operator==(const double rhs_value) const {

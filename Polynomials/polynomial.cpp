@@ -10,7 +10,6 @@ Polynomial::Polynomial(const std::string &string_in) {
     if (!parse_polynomial_string(string_in, &coefficients)) {
         throw std::invalid_argument("Invalid String: " + string_in);
     }
-    describe();
 }
 
 bool Polynomial::is_zero() const {
@@ -66,15 +65,61 @@ double Polynomial::get_coefficient(const Multi_index &exponent) const {
     return 0;
 }
 
+namespace {
+coefficient_t merge_add_multiply(const coefficient_t &lhs, double scalar, const coefficient_t &rhs) {
+    if (!lhs.empty() && !rhs.empty() &&
+        lhs.front().first.dimension() != rhs.front().first.dimension()) {
+        throw std::invalid_argument("Exponent's dimensions mismatch rest of polynomial.");
+    }
+
+    coefficient_t merged;
+    merged.reserve(lhs.size() + rhs.size());
+
+    size_t i = 0;
+    size_t j = 0;
+    while (i < lhs.size() && j < rhs.size()) {
+        const auto &a = lhs[i];
+        const auto &b = rhs[j];
+        if (a.first == b.first) {
+            KBNSum sum(a.second);
+            sum.add(scalar * b.second);
+            merged.emplace_back(a.first, sum.value());
+            ++i;
+            ++j;
+        } else if (a.first < b.first) {
+            merged.emplace_back(a);
+            ++i;
+        } else {
+            merged.emplace_back(b.first, scalar * b.second);
+            ++j;
+        }
+    }
+    while (i < lhs.size()) {
+        merged.emplace_back(lhs[i++]);
+    }
+    while (j < rhs.size()) {
+        const auto &b = rhs[j++];
+        merged.emplace_back(b.first, scalar * b.second);
+    }
+    return merged;
+}
+} // namespace
+
 Polynomial Polynomial::operator+(const Polynomial &rhs) const {
-    Polynomial poly_out(*this);
-    poly_out.add_multiply(1.0, rhs);
+    if (rhs.coefficients.empty()) {
+        return *this;
+    }
+    Polynomial poly_out;
+    poly_out.coefficients = merge_add_multiply(coefficients, 1.0, rhs.coefficients);
     return poly_out;
 }
 
 Polynomial Polynomial::operator-(const Polynomial &rhs) const {
-    Polynomial poly_out(*this);
-    poly_out.add_multiply(-1.0, rhs);
+    if (rhs.coefficients.empty()) {
+        return *this;
+    }
+    Polynomial poly_out;
+    poly_out.coefficients = merge_add_multiply(coefficients, -1.0, rhs.coefficients);
     return poly_out;
 }
 
@@ -172,42 +217,7 @@ void Polynomial::add_multiply(double scalar, const Polynomial &poly_in) {
     if (poly_in.coefficients.empty() || scalar == 0.0) {
         return;
     }
-    if (!coefficients.empty() &&
-        coefficients.front().first.dimension() != poly_in.coefficients.front().first.dimension()) {
-        throw std::invalid_argument("Exponent's dimensions mismatch rest of polynomial.");
-    }
-
-    coefficient_t merged;
-    merged.reserve(coefficients.size() + poly_in.coefficients.size());
-
-    size_t i = 0;
-    size_t j = 0;
-    while (i < coefficients.size() && j < poly_in.coefficients.size()) {
-        const auto &a = coefficients[i];
-        const auto &b = poly_in.coefficients[j];
-        if (a.first == b.first) {
-            KBNSum sum(a.second);
-            sum.add(scalar * b.second);
-            merged.emplace_back(a.first, sum.value());
-            ++i;
-            ++j;
-        } else if (a.first < b.first) {
-            merged.emplace_back(a);
-            ++i;
-        } else {
-            merged.emplace_back(b.first, scalar * b.second);
-            ++j;
-        }
-    }
-    while (i < coefficients.size()) {
-        merged.emplace_back(coefficients[i++]);
-    }
-    while (j < poly_in.coefficients.size()) {
-        const auto &b = poly_in.coefficients[j++];
-        merged.emplace_back(b.first, scalar * b.second);
-    }
-
-    coefficients.swap(merged);
+    coefficients = merge_add_multiply(coefficients, scalar, poly_in.coefficients);
 }
 
 void Polynomial::subtract_multiply(double scalar, const Polynomial &poly_in) {
