@@ -96,6 +96,11 @@ namespace {
         EXPECT_NO_FATAL_FAILURE(test_lip.set_selector_type(x_bias));
         EXPECT_NO_FATAL_FAILURE(test_lip.solve());
         EXPECT_TRUE(test_lip.validate_results());
+        Polynomial one_x_bias;
+        for (const auto &lagrange : test_lip.lagranges)
+            one_x_bias += *lagrange->get_polynomial();
+        cout << "\n Validate Partition of Unity. \n" << one_x_bias.describe() << "\n";
+
         Analysis test_analysis_xbias(test_lip);
         test_analysis_xbias.print_data();
 
@@ -103,13 +108,24 @@ namespace {
         EXPECT_NO_FATAL_FAILURE(test_lip.set_selector_type(least));
         EXPECT_NO_FATAL_FAILURE(test_lip.solve());
         EXPECT_TRUE(test_lip.validate_results());
+        Polynomial one_least;
+        for (const auto &lagrange : test_lip.lagranges)
+            one_least += *lagrange->get_polynomial();
+        cout << "\n Validate Partition of Unity. \n" << one_least.describe() << "\n";
+
         Analysis test_analysis_least(test_lip);
         test_analysis_least.print_data();
+
 
         EXPECT_NO_FATAL_FAILURE(test_lip.reset());
         EXPECT_NO_FATAL_FAILURE(test_lip.set_selector_type(hm));
         EXPECT_NO_FATAL_FAILURE(test_lip.solve());
         EXPECT_TRUE(test_lip.validate_results());
+        Polynomial one_hm;
+        for (const auto &lagrange : test_lip.lagranges)
+            one_hm += *lagrange->get_polynomial();
+        cout << "\n Validate Partition of Unity. \n" << one_hm.describe() << "\n";
+
         Analysis test_analysis_hm(test_lip);
         test_analysis_hm.print_data();
     }
