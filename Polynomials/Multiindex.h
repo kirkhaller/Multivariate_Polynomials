@@ -5,7 +5,9 @@
 #ifndef MULTIVARIATE_POLYNOMIALS_MULTIINDEX_H
 #define MULTIVARIATE_POLYNOMIALS_MULTIINDEX_H
 
+#include <array>
 #include <cassert>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -14,11 +16,17 @@
 class Multi_index {
 
 private:
-    m_index_t m_index;
-    int degree{};
+    static constexpr int kInlineDim = 4;
+
+    std::array<int, kInlineDim> m_inline{};
+    std::vector<int> m_overflow; // empty when m_dim <= kInlineDim
+    int m_dim = 0;
+    int degree = -1;
+
+    void set_from_vector(const m_index_t &index_in);
 
 public:
-    Multi_index() : degree(-1), m_index({}) {};
+    Multi_index() : m_inline{}, m_overflow(), m_dim(0), degree(-1) {};
 
     explicit Multi_index(std::string &str);
 
@@ -29,11 +37,16 @@ public:
 
     [[nodiscard]] std::string description() const;
 
-    [[nodiscard]] int dimension() const { return static_cast<int>(m_index.size()); };
+    [[nodiscard]] int dimension() const { return m_dim; };
 
-    [[nodiscard]] int get_value(int index) const;
+    [[nodiscard]] int get_value(int index) const {
+        if (index < 0 || index >= m_dim) {
+            throw std::out_of_range("Index out of bounds.");
+        }
+        return (m_dim <= kInlineDim) ? m_inline[index] : m_overflow[index];
+    }
 
-    [[nodiscard]] int get_degree() const;
+    [[nodiscard]] int get_degree() const { return degree; }
 
     [[nodiscard]] Multi_index least_common_multiple(const Multi_index &other) const;
 

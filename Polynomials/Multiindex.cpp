@@ -8,37 +8,57 @@
 #include "../utilities/utilities.h"
 
 
+void Multi_index::set_from_vector(const m_index_t &index_in) {
+    m_dim = static_cast<int>(index_in.size());
+    degree = 0;
+    if (m_dim <= kInlineDim) {
+        m_overflow.clear();
+        for (int i = 0; i < m_dim; ++i) {
+            if (index_in[i] < 0) {
+                throw std::invalid_argument("Multi Indices must be non-negative.");
+            }
+            m_inline[i] = index_in[i];
+            degree += index_in[i];
+        }
+    } else {
+        m_overflow.resize(m_dim);
+        for (int i = 0; i < m_dim; ++i) {
+            if (index_in[i] < 0) {
+                throw std::invalid_argument("Multi Indices must be non-negative.");
+            }
+            m_overflow[i] = index_in[i];
+            degree += index_in[i];
+        }
+    }
+}
+
 Multi_index::Multi_index(std::string &str) {
-    if (!parse_multiindex_string(str, &m_index)) {
+    m_index_t parsed;
+    if (!parse_multiindex_string(str, &parsed)) {
         throw std::invalid_argument("Invalid String: " + str);
     }
 
-    degree = std::accumulate(m_index.begin(), m_index.end(), 0);
+    set_from_vector(parsed);
 }
 
 Multi_index::Multi_index(const m_index_t &index_in) {
-    m_index = m_index_t(index_in); // set the values of m_index based index_in
-    m_index.shrink_to_fit();
-
-    // that values are all non-negative
-    for (int index = 0; index < dimension(); index++) {
-        if (get_value(index) < 0) {
-            throw std::invalid_argument("Multi Indices must be non-negative.");
-        }
-    }
-
-    // sum the values of m_index to calculate the degree of the monomial represented by m_index
-    degree = std::accumulate(m_index.begin(), m_index.end(), 0);
+    set_from_vector(index_in);
 }
 
 Multi_index::Multi_index(int dimension, int index) {
-    if (dimension < index || index < 0) {
+    if (dimension <= index || index < 0) {
         throw std::out_of_range("Index out of bounds.");
     }
 
-    m_index = m_index_t(static_cast<unsigned long>(dimension), 0);
-    m_index[index] = 1;
+    m_dim = dimension;
     degree = 1;
+    if (m_dim <= kInlineDim) {
+        m_inline.fill(0);
+        m_inline[index] = 1;
+    } else {
+        m_overflow.assign(static_cast<size_t>(m_dim), 0);
+        m_overflow[index] = 1;
+    }
 }
 
 std::string Multi_index::description() const {
@@ -54,51 +74,73 @@ std::string Multi_index::description() const {
     return string_out;
 }
 
-int Multi_index::get_value(int index) const {
-    if (dimension() < index || index < 0) {
-        throw std::out_of_range("Index out of bounds.");
-    }
-    return m_index[index];
-}
-
-int Multi_index::get_degree() const {
-    return degree;
-}
-
 Multi_index Multi_index::operator+(const Multi_index &rhs) const {
     if (dimension() != rhs.dimension()) {
         throw std::invalid_argument("Mismatched Multi_index dimensions.");
     }
-    m_index_t index_out(m_index);
-
-    for (int dim = 0; dim < dimension(); dim++) {
-        index_out[dim] += rhs.get_value(dim);
+    Multi_index out;
+    out.m_dim = m_dim;
+    out.degree = degree + rhs.degree;
+    if (m_dim <= kInlineDim) {
+        for (int dim = 0; dim < m_dim; ++dim) {
+            out.m_inline[dim] = m_inline[dim] + rhs.m_inline[dim];
+        }
+    } else {
+        out.m_overflow.resize(static_cast<size_t>(m_dim));
+        for (int dim = 0; dim < m_dim; ++dim) {
+            out.m_overflow[dim] = m_overflow[dim] + rhs.m_overflow[dim];
+        }
     }
 
-    return Multi_index(index_out);
+    return out;
 }
 
 Multi_index Multi_index::operator-(const Multi_index &rhs) const {
     if (dimension() != rhs.dimension()) {
         throw std::invalid_argument("Mismatched Multi_index dimensions.");
     }
-    m_index_t index_out(m_index);
-
-    for (int dim = 0; dim < dimension(); dim++) {
-        index_out[dim] -= rhs.get_value(dim);
-        if (index_out[dim] < 0)
-            throw std::range_error("don't allow negative multi_indexes.");
+    Multi_index out;
+    out.m_dim = m_dim;
+    out.degree = degree - rhs.degree;
+    if (m_dim <= kInlineDim) {
+        for (int dim = 0; dim < m_dim; ++dim) {
+            int val = m_inline[dim] - rhs.m_inline[dim];
+            if (val < 0)
+                throw std::range_error("don't allow negative multi_indexes.");
+            out.m_inline[dim] = val;
+        }
+    } else {
+        out.m_overflow.resize(static_cast<size_t>(m_dim));
+        for (int dim = 0; dim < m_dim; ++dim) {
+            int val = m_overflow[dim] - rhs.m_overflow[dim];
+            if (val < 0)
+                throw std::range_error("don't allow negative multi_indexes.");
+            out.m_overflow[dim] = val;
+        }
     }
 
-    return Multi_index(index_out);
+    return out;
 }
 
 Multi_index Multi_index::least_common_multiple(const Multi_index &other) const {
-    Multi_index multiindex_out(other);
-    for (int index = 0; index < dimension(); index++) {
-        multiindex_out.m_index[index] = std::max(other.get_value(index), get_value(index));
+    Multi_index out;
+    out.m_dim = m_dim;
+    out.degree = 0;
+    if (m_dim <= kInlineDim) {
+        for (int index = 0; index < m_dim; ++index) {
+            int val = std::max(other.m_inline[index], m_inline[index]);
+            out.m_inline[index] = val;
+            out.degree += val;
+        }
+    } else {
+        out.m_overflow.resize(static_cast<size_t>(m_dim));
+        for (int index = 0; index < m_dim; ++index) {
+            int val = std::max(other.m_overflow[index], m_overflow[index]);
+            out.m_overflow[index] = val;
+            out.degree += val;
+        }
     }
-    return multiindex_out;
+    return out;
 }
 
 bool Multi_index::divides(const Multi_index &other) const {

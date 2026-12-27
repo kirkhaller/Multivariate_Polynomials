@@ -33,103 +33,104 @@ double Polynomial::evaluate(const Point &point) const {
 
 Polynomial Polynomial::multiply_by_monomial(Multi_index &index, double coefficient) const {
     Polynomial poly_out;
+    poly_out.coefficients.reserve(coefficients.size());
     for (const auto &term : coefficients) {
-        Multi_index shifted_multi_index = term.first + index;
-        poly_out[shifted_multi_index] = coefficient * term.second;
+        // Adding a constant multi-index preserves monomial ordering.
+        poly_out.coefficients.emplace_back(term.first + index, coefficient * term.second);
     }
     return poly_out;
 }
 
 Polynomial Polynomial::derivative(int direction) const {
-    if (get_degree() == 0)
+    if (get_degree() == 0 || coefficients.empty())
         return {};
 
     Polynomial derivative;
-    Multi_index dir(coefficients.end()->first.dimension(), direction);
+    derivative.coefficients.reserve(coefficients.size());
+    Multi_index dir(coefficients.front().first.dimension(), direction);
     for (const auto &term: coefficients) {
-        try {
+        if (term.first.get_value(direction) > 0) {
             Multi_index shifted_multi_index = term.first - dir;
-            derivative[shifted_multi_index] = term.second * term.first.get_value(direction);
+            derivative.coefficients.emplace_back(shifted_multi_index,
+                                                 term.second * term.first.get_value(direction));
         }
-        catch (std::range_error &e) {} // If the multi index subtraction is not valid, do nothing.
     }
     return derivative;
 }
 
 double Polynomial::get_coefficient(const Multi_index &exponent) const {
-    auto found = coefficients.find(exponent);
-    if (found != coefficients.end()) {
-        // Added to make debugging easier.
-        double value = found->second;
-        return value;
+    auto found = find_term(exponent);
+    if (found != coefficients.end() && found->first == exponent) {
+        return found->second;
     }
-    // Added to make debugging easier.
     return 0;
 }
 
 Polynomial Polynomial::operator+(const Polynomial &rhs) const {
     Polynomial poly_out(*this);
-
-    for (const auto &term: rhs.coefficients) {
-        Multi_index exponent(term.first);
-        poly_out[exponent] += term.second;
-    }
-
+    poly_out.add_multiply(1.0, rhs);
     return poly_out;
 }
 
 Polynomial Polynomial::operator-(const Polynomial &rhs) const {
     Polynomial poly_out(*this);
-
-    for (const auto &term: rhs.coefficients) {
-        Multi_index exponent(term.first);
-        poly_out[exponent] -= term.second;
-    }
-
+    poly_out.add_multiply(-1.0, rhs);
     return poly_out;
 }
 
 Polynomial &Polynomial::operator+=(const Polynomial &rhs) {
-    for (const auto &term: rhs.coefficients) {
-        KBNSum sum(term.second);
-        double existing_value = get_coefficient(term.first);
-        sum.add(existing_value);
-        set_coefficient(term.first, sum.value());
-    }
-
+    add_multiply(1.0, rhs);
     return *this;
 }
 
 Polynomial &Polynomial::operator-=(const Polynomial &rhs) {
-    for (const auto &term: rhs.coefficients) {
-        double existing_value = get_coefficient(term.first);
-        KBNSum sum(existing_value);
-        sum.add(-term.second);
-        set_coefficient(term.first, sum.value());
-    }
-
+    add_multiply(-1.0, rhs);
     return *this;
 }
 
 Polynomial &Polynomial::operator*=(double value) {
-    for (const auto &term: coefficients) {
-        set_coefficient(term.first, value * term.second);
+    for (auto &term: coefficients) {
+        term.second *= value;
     }
 
     return *this;
 }
 
 bool Polynomial::operator==(const Polynomial &rhs) const {
-    for (auto &term : coefficients) {
-        if (fabs(rhs.get_coefficient(term.first) - term.second) > d_polynomial_coefficient_tol) {
-            return false;
+    size_t i = 0;
+    size_t j = 0;
+    while (i < coefficients.size() && j < rhs.coefficients.size()) {
+        const auto &a = coefficients[i];
+        const auto &b = rhs.coefficients[j];
+        if (a.first == b.first) {
+            if (fabs(a.second - b.second) > d_polynomial_coefficient_tol) {
+                return false;
+            }
+            ++i;
+            ++j;
+        } else if (a.first < b.first) {
+            if (fabs(a.second) > d_polynomial_coefficient_tol) {
+                return false;
+            }
+            ++i;
+        } else {
+            if (fabs(b.second) > d_polynomial_coefficient_tol) {
+                return false;
+            }
+            ++j;
         }
     }
-
-    for (auto &term : rhs.coefficients) {
-        if (fabs(get_coefficient(term.first) - term.second) > d_polynomial_coefficient_tol) {
+    while (i < coefficients.size()) {
+        if (fabs(coefficients[i].second) > d_polynomial_coefficient_tol) {
             return false;
         }
+        ++i;
+    }
+    while (j < rhs.coefficients.size()) {
+        if (fabs(rhs.coefficients[j].second) > d_polynomial_coefficient_tol) {
+            return false;
+        }
+        ++j;
     }
 
     return true;
@@ -168,12 +169,45 @@ std::string_view Polynomial::describe() {
 }
 
 void Polynomial::add_multiply(double scalar, const Polynomial &poly_in) {
-    for (auto &term: poly_in.coefficients) {
-        double current_value = get_coefficient(term.first);
-        KBNSum sum(current_value);
-        sum.add(scalar * term.second);
-        set_coefficient(term.first, sum.value());
+    if (poly_in.coefficients.empty() || scalar == 0.0) {
+        return;
     }
+    if (!coefficients.empty() &&
+        coefficients.front().first.dimension() != poly_in.coefficients.front().first.dimension()) {
+        throw std::invalid_argument("Exponent's dimensions mismatch rest of polynomial.");
+    }
+
+    coefficient_t merged;
+    merged.reserve(coefficients.size() + poly_in.coefficients.size());
+
+    size_t i = 0;
+    size_t j = 0;
+    while (i < coefficients.size() && j < poly_in.coefficients.size()) {
+        const auto &a = coefficients[i];
+        const auto &b = poly_in.coefficients[j];
+        if (a.first == b.first) {
+            KBNSum sum(a.second);
+            sum.add(scalar * b.second);
+            merged.emplace_back(a.first, sum.value());
+            ++i;
+            ++j;
+        } else if (a.first < b.first) {
+            merged.emplace_back(a);
+            ++i;
+        } else {
+            merged.emplace_back(b.first, scalar * b.second);
+            ++j;
+        }
+    }
+    while (i < coefficients.size()) {
+        merged.emplace_back(coefficients[i++]);
+    }
+    while (j < poly_in.coefficients.size()) {
+        const auto &b = poly_in.coefficients[j++];
+        merged.emplace_back(b.first, scalar * b.second);
+    }
+
+    coefficients.swap(merged);
 }
 
 void Polynomial::subtract_multiply(double scalar, const Polynomial &poly_in) {
@@ -195,27 +229,31 @@ Polynomial Polynomial::divided_by(const Polynomial &poly_in, Polynomial *quotien
 
     monomial_term leading_term_in = poly_in.leading_term();
     Multi_index working_term = leading_term().exponent;
-    [[maybe_unused]] auto reverse_iterator = remainder.coefficients.find(working_term);
     while (!(working_term < leading_term_in.exponent)) {
-        try {
+        auto it = remainder.find_term(working_term);
+        if (it == remainder.coefficients.end() || !(it->first == working_term)) {
+            break;
+        }
+
+        if (leading_term_in.exponent.divides(working_term)) {
             Multi_index dividing_term = working_term - leading_term_in.exponent;
-            double value = reverse_iterator->second / leading_term_in.coefficient;
+            double value = it->second / leading_term_in.coefficient;
             if (quotient != nullptr) {
                 (*quotient)[dividing_term] = value;
             }
             Polynomial working_poly = poly_in.multiply_by_monomial(dividing_term, value);
             remainder -= working_poly;
         }
-        catch (std::range_error &e) {} // If the multi index subtraction is not valid, do nothing.
 
-        // Need to find the term, since the subtraction above may invalidate the iterator
-        // The Find operator returns an iterator, but can not compare to rend() so see if we are at the
-        // beginning.
-        if (working_term == remainder.coefficients.begin()->first) {
+        if (remainder.coefficients.empty() || working_term == remainder.coefficients.front().first) {
             return remainder;
         }
-        reverse_iterator = --remainder.coefficients.find(working_term);
-        working_term = reverse_iterator->first;
+        auto next_it = remainder.find_term(working_term);
+        if (next_it == remainder.coefficients.begin()) {
+            return remainder;
+        }
+        --next_it;
+        working_term = next_it->first;
     }
     return remainder;
 }

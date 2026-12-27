@@ -196,8 +196,24 @@ bool parse_polynomial_string(const string &string_in, coefficient_t *term_map_ou
         }
 
         Multi_index exponent(working_exponent_vector);
-        (*term_map_out)[exponent] = coefficient;
+        term_map_out->emplace_back(exponent, coefficient);
     }
+
+    // Sort by monomial order and deduplicate (keeping the last value for duplicate exponents).
+    std::stable_sort(term_map_out->begin(), term_map_out->end(),
+                     [](const auto &a, const auto &b) { return a.first < b.first; });
+    size_t write_idx = 0;
+    for (size_t read_idx = 0; read_idx < term_map_out->size(); ++read_idx) {
+        if (write_idx > 0 && (*term_map_out)[write_idx - 1].first == (*term_map_out)[read_idx].first) {
+            (*term_map_out)[write_idx - 1].second = (*term_map_out)[read_idx].second;
+        } else {
+            if (write_idx != read_idx) {
+                (*term_map_out)[write_idx] = std::move((*term_map_out)[read_idx]);
+            }
+            ++write_idx;
+        }
+    }
+    term_map_out->resize(write_idx);
 
     return true;
 }

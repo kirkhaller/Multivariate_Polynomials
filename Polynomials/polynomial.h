@@ -5,16 +5,18 @@
 #ifndef MULTIVARIATE_POLYNOMIALS_POLYNOMIAL_H
 #define MULTIVARIATE_POLYNOMIALS_POLYNOMIAL_H
 
+#include <algorithm>
 #include <string>
 #include <string_view>
-#include <map>
+#include <utility>
+#include <vector>
 #include "../utilities/kbnsum.h"
 #include "Multiindex.h"
 #include "../Geometry/point.h"
 
 
 #define d_polynomial_coefficient_tol 0.000000001
-#define coefficient_t std::map<Multi_index, double>
+#define coefficient_t std::vector<std::pair<Multi_index, double>>
 
 struct monomial_term {
     Multi_index exponent;
@@ -24,18 +26,28 @@ struct monomial_term {
 
 class Polynomial {
 private:
+    // Kept sorted in strictly ascending order by Multi_index (operator<).
     coefficient_t coefficients;
     std::string description;
 
-public:
-    Polynomial() {
-        coefficients = coefficient_t();
+    [[nodiscard]] coefficient_t::const_iterator find_term(const Multi_index &exponent) const {
+        return std::lower_bound(coefficients.begin(), coefficients.end(), exponent,
+                                [](const auto &term, const Multi_index &key) {
+                                    return term.first < key;
+                                });
     }
 
-    Polynomial(const Polynomial &poly_in) {
-        coefficients = coefficient_t(poly_in.coefficients.begin(), poly_in.coefficients.end());
-        description = poly_in.description;
+    [[nodiscard]] coefficient_t::iterator find_term(const Multi_index &exponent) {
+        return std::lower_bound(coefficients.begin(), coefficients.end(), exponent,
+                                [](const auto &term, const Multi_index &key) {
+                                    return term.first < key;
+                                });
     }
+
+public:
+    Polynomial() = default;
+
+    Polynomial(const Polynomial &poly_in) = default;
 
     explicit Polynomial(const Polynomial *poly_in) {
         assert(poly_in != nullptr);
@@ -45,6 +57,8 @@ public:
 
     explicit Polynomial(coefficient_t &map_in) {
         coefficients = map_in;
+        std::sort(coefficients.begin(), coefficients.end(),
+                  [](const auto &a, const auto &b) { return a.first < b.first; });
         describe();
     }
 
@@ -176,13 +190,15 @@ public:
     }
 
     double &set_coefficient(const Multi_index &exponent, double coefficient) {
-        if (!coefficients.empty() && coefficients.begin()->first.dimension() != exponent.dimension())
+        if (!coefficients.empty() && coefficients.front().first.dimension() != exponent.dimension())
             throw std::invalid_argument("Exponent's dimensions mismatch rest of polynomial.");
-        coefficients.insert_or_assign(exponent, coefficient);
-
-        //describe();
-
-        return coefficients[exponent];
+        auto it = find_term(exponent);
+        if (it != coefficients.end() && it->first == exponent) {
+            it->second = coefficient;
+            return it->second;
+        }
+        auto inserted = coefficients.insert(it, {exponent, coefficient});
+        return inserted->second;
     }
 
     [[nodiscard]] double get_coefficient(const Multi_index &exponent) const;

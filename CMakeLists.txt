@@ -50,3 +50,23 @@ target_link_libraries(Google_Tests_run gtest gtest_main Multivariate_Polynomials
 
 include(GoogleTest)
 gtest_discover_tests(Google_Tests_run)
+
+option(BUILD_GUI "Build the Qt6 graphical user interface" ON)
+if (BUILD_GUI)
+    if (APPLE AND EXISTS "/opt/homebrew/opt/qt/lib/cmake/Qt6")
+        list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/qt")
+    endif ()
+    find_package(Qt6 COMPONENTS Widgets QUIET)
+    if (Qt6_FOUND)
+        set(CMAKE_AUTOMOC ON)
+        add_executable(MultivariatePolynomialsGUI
+                gui/main.cpp
+                gui/MainWindow.cpp gui/MainWindow.h
+                gui/PointPlaneWidget.cpp gui/PointPlaneWidget.h
+                gui/SurfacePlotWidget.cpp gui/SurfacePlotWidget.h
+        )
+        target_link_libraries(MultivariatePolynomialsGUI PRIVATE Multivariate_Polynomials Qt6::Widgets)
+    else ()
+        message(STATUS "Qt6 Widgets not found; skipping MultivariatePolynomialsGUI target.")
+    endif ()
+endif ()

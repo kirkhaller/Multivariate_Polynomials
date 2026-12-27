@@ -4,10 +4,7 @@
 
 #include "point.h"
 
-Point::Point(const point_t &point_in) {
-    value = point_t(point_in);
-    value.shrink_to_fit();
-}
+Point::Point(const point_t &point_in) : value(point_in) {}
 
 std::string Point::description() const {
     assert(dimension() > 0 && "Dimension of a Point needs to be > 0");
