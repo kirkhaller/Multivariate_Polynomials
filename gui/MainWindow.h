@@ -2,6 +2,7 @@
 #define MAIN_WINDOW_H
 
 #include <QMainWindow>
+#include <QPointF>
 #include <memory>
 #include <vector>
 
@@ -27,22 +28,23 @@ public:
 private slots:
     void onPointsChanged();
     void onPlaneSelectionChanged(int index);
-    void onPointsListSelectionChanged(int row);
+    void onPointsListSelectionChanged();
     void onCursorMoved(double x, double y);
     void onSolverChanged(int index);
     void onSolveClicked();
     void onRemoveSelected();
     void onClearAll();
     void onPresetChanged(int index);
-    void onMonomialSelected(int row);
+    void onMonomialSelectionChanged();
     void onSurfaceStatsChanged();
 
 private:
     void setupUi();
-    void syncPointsList();
+    void syncPointsList(const QVector<int> &restoreSelection);
     void solveLip();
-    void refreshMonomialList(const Multi_index *preferred = nullptr);
-    void displaySelectedErrorSurface();
+    void refreshMonomialList(const std::vector<Multi_index> &preferredKeys);
+    void updateDisplayedSurfaces();
+    Polynomial *findLagrangeForPoint(const QPointF &pt) const;
     QString formatMonomial(const Multi_index &idx) const;
     LagrangeSelector_e currentSelectorType() const;
 

@@ -16,6 +16,8 @@ public:
 
     int selectedIndex() const { return m_selectedIndex; }
     void setSelectedIndex(int index);
+    QVector<int> selectedIndices() const { return m_selectedIndices; }
+    void setSelectedIndices(const QVector<int> &indices);
 
     void setSnapToGrid(bool snap);
     bool snapToGrid() const { return m_snapToGrid; }
@@ -25,6 +27,7 @@ public:
     double maxCoord() const { return m_maxCoord; }
 
     void removeSelected();
+    void removeIndices(const QVector<int> &indices);
     void clearAll();
 
 signals:
@@ -48,6 +51,7 @@ private:
     bool isDuplicate(const QPointF &candidate, int ignoreIndex = -1) const;
 
     QVector<QPointF> m_points;
+    QVector<int> m_selectedIndices;
     int m_selectedIndex = -1;
     int m_draggingIndex = -1;
     int m_hoveredIndex = -1;

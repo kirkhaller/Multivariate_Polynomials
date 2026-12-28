@@ -3,6 +3,7 @@
 #include "PointPlaneWidget.h"
 #include "SurfacePlotWidget.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QGroupBox>
@@ -15,6 +16,7 @@
 #include <QStatusBar>
 #include <QTextEdit>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 #include <exception>
 
@@ -36,6 +38,21 @@ QString superscriptNumber(int n) {
     }
     return out;
 }
+
+QColor paletteColor(int index) {
+    static const QColor kPalette[] = {
+        QColor(42, 102, 188),  // Blue
+        QColor(208, 68, 52),   // Coral red
+        QColor(34, 139, 94),   // Emerald
+        QColor(217, 119, 6),   // Amber
+        QColor(124, 58, 237),  // Violet
+        QColor(13, 148, 136),  // Teal
+        QColor(190, 24, 93),   // Rose
+        QColor(71, 85, 105),   // Slate
+    };
+    constexpr int kCount = sizeof(kPalette) / sizeof(kPalette[0]);
+    return kPalette[index % kCount];
+}
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -44,8 +61,8 @@ MainWindow::MainWindow(QWidget *parent)
     resize(1280, 760);
     setupUi();
 
-    // Load a default Triangle preset so the UI is immediately interactive.
-    m_presetCombo->setCurrentIndex(2); // Square (4 pts)
+    // Load a default Square preset so the UI is immediately interactive.
+    m_presetCombo->setCurrentIndex(2);
 }
 
 void MainWindow::setupUi() {
@@ -54,9 +71,9 @@ void MainWindow::setupUi() {
     rootLayout->setContentsMargins(10, 10, 10, 10);
     rootLayout->setSpacing(10);
 
-    // Left panel: controls + points list
+    // Left sidebar
     auto *leftSidebar = new QWidget(central);
-    leftSidebar->setFixedWidth(275);
+    leftSidebar->setFixedWidth(290);
     auto *leftLayout = new QVBoxLayout(leftSidebar);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(8);
@@ -88,8 +105,8 @@ void MainWindow::setupUi() {
 
     leftLayout->addWidget(solverGroup);
 
-    // Points group
-    auto *pointsGroup = new QGroupBox("Interpolation Points", leftSidebar);
+    // Points group (Lagrange interpolating polynomials)
+    auto *pointsGroup = new QGroupBox("Interpolating Points (Lagrange)", leftSidebar);
     auto *pointsLayout = new QVBoxLayout(pointsGroup);
 
     auto *presetRow = new QHBoxLayout();
@@ -108,7 +125,9 @@ void MainWindow::setupUi() {
     pointsLayout->addWidget(m_snapCheck);
 
     m_pointsList = new QListWidget(pointsGroup);
-    m_pointsList->setMinimumHeight(130);
+    m_pointsList->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_pointsList->setMinimumHeight(120);
+    m_pointsList->setToolTip("Select one or more points (Cmd/Ctrl or Shift) to display their Lagrange interpolating polynomials.");
     pointsLayout->addWidget(m_pointsList, 1);
 
     auto *ptBtnRow = new QHBoxLayout();
@@ -125,13 +144,16 @@ void MainWindow::setupUi() {
     auto *errorLayout = new QVBoxLayout(errorGroup);
 
     m_monomialList = new QListWidget(errorGroup);
-    m_monomialList->setMinimumHeight(120);
+    m_monomialList->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_monomialList->setMinimumHeight(110);
+    m_monomialList->setToolTip("Select one or more monomials (Cmd/Ctrl or Shift) to display their error polynomials.");
     errorLayout->addWidget(m_monomialList, 1);
 
     m_polyExprEdit = new QTextEdit(errorGroup);
     m_polyExprEdit->setReadOnly(true);
-    m_polyExprEdit->setMaximumHeight(82);
-    m_polyExprEdit->setPlaceholderText("Selected error polynomial expression...");
+    m_polyExprEdit->setMinimumHeight(90);
+    m_polyExprEdit->setMaximumHeight(130);
+    m_polyExprEdit->setPlaceholderText("Selected polynomial expression(s)...");
     m_polyExprEdit->setStyleSheet("font-family: monospace; font-size: 11px;");
     errorLayout->addWidget(m_polyExprEdit);
 
@@ -195,7 +217,7 @@ void MainWindow::setupUi() {
     connect(m_plane, &PointPlaneWidget::pointsChanged, this, &MainWindow::onPointsChanged);
     connect(m_plane, &PointPlaneWidget::selectionChanged, this, &MainWindow::onPlaneSelectionChanged);
     connect(m_plane, &PointPlaneWidget::cursorMoved, this, &MainWindow::onCursorMoved);
-    connect(m_pointsList, &QListWidget::currentRowChanged, this, &MainWindow::onPointsListSelectionChanged);
+    connect(m_pointsList, &QListWidget::itemSelectionChanged, this, &MainWindow::onPointsListSelectionChanged);
 
     connect(m_solverCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::onSolverChanged);
     connect(m_solveBtn, &QPushButton::clicked, this, &MainWindow::onSolveClicked);
@@ -203,7 +225,7 @@ void MainWindow::setupUi() {
     connect(m_clearBtn, &QPushButton::clicked, this, &MainWindow::onClearAll);
     connect(m_snapCheck, &QCheckBox::toggled, m_plane, &PointPlaneWidget::setSnapToGrid);
     connect(m_presetCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::onPresetChanged);
-    connect(m_monomialList, &QListWidget::currentRowChanged, this, &MainWindow::onMonomialSelected);
+    connect(m_monomialList, &QListWidget::itemSelectionChanged, this, &MainWindow::onMonomialSelectionChanged);
 
     connect(m_wireframeCheck, &QCheckBox::toggled, m_surface, &SurfacePlotWidget::setShowWireframe);
     connect(m_zeroPlaneCheck, &QCheckBox::toggled, m_surface, &SurfacePlotWidget::setShowZeroPlane);
@@ -218,7 +240,13 @@ LagrangeSelector_e MainWindow::currentSelectorType() const {
 }
 
 void MainWindow::onPointsChanged() {
-    syncPointsList();
+    QVector<int> prevSelected;
+    for (int i = 0; i < m_pointsList->count(); ++i) {
+        if (m_pointsList->item(i)->isSelected()) {
+            prevSelected.append(i);
+        }
+    }
+    syncPointsList(prevSelected);
     m_surface->setInterpolationPoints(m_plane->points());
     if (m_autoSolveCheck->isChecked()) {
         solveLip();
@@ -233,19 +261,31 @@ void MainWindow::onPlaneSelectionChanged(int index) {
         return;
     }
     m_syncingSelection = true;
-    m_pointsList->setCurrentRow(index);
+    m_pointsList->clearSelection();
+    if (index >= 0 && index < m_pointsList->count()) {
+        m_pointsList->item(index)->setSelected(true);
+        m_pointsList->setCurrentRow(index);
+    }
     m_syncingSelection = false;
     m_removeBtn->setEnabled(index >= 0);
+    updateDisplayedSurfaces();
 }
 
-void MainWindow::onPointsListSelectionChanged(int row) {
+void MainWindow::onPointsListSelectionChanged() {
     if (m_syncingSelection) {
         return;
     }
+    QVector<int> selectedRows;
+    for (int i = 0; i < m_pointsList->count(); ++i) {
+        if (m_pointsList->item(i)->isSelected()) {
+            selectedRows.append(i);
+        }
+    }
     m_syncingSelection = true;
-    m_plane->setSelectedIndex(row);
+    m_plane->setSelectedIndices(selectedRows);
     m_syncingSelection = false;
-    m_removeBtn->setEnabled(row >= 0);
+    m_removeBtn->setEnabled(!selectedRows.isEmpty());
+    updateDisplayedSurfaces();
 }
 
 void MainWindow::onCursorMoved(double x, double y) {
@@ -265,7 +305,17 @@ void MainWindow::onSolveClicked() {
 }
 
 void MainWindow::onRemoveSelected() {
-    m_plane->removeSelected();
+    QVector<int> selectedRows;
+    for (int i = 0; i < m_pointsList->count(); ++i) {
+        if (m_pointsList->item(i)->isSelected()) {
+            selectedRows.append(i);
+        }
+    }
+    if (!selectedRows.isEmpty()) {
+        m_plane->removeIndices(selectedRows);
+    } else {
+        m_plane->removeSelected();
+    }
 }
 
 void MainWindow::onClearAll() {
@@ -306,11 +356,11 @@ void MainWindow::onPresetChanged(int index) {
     m_plane->setPoints(pts);
 }
 
-void MainWindow::onMonomialSelected(int row) {
-    if (row < 0 || row >= static_cast<int>(m_errorKeys.size())) {
+void MainWindow::onMonomialSelectionChanged() {
+    if (m_syncingSelection) {
         return;
     }
-    displaySelectedErrorSurface();
+    updateDisplayedSurfaces();
 }
 
 void MainWindow::onSurfaceStatsChanged() {
@@ -324,27 +374,29 @@ void MainWindow::onSurfaceStatsChanged() {
                        .arg(deg)
                        .arg(valid ? "Valid" : "Check tolerance");
     if (m_surface->hasSurface()) {
-        text += QString("\nMax |e(x,y)| on grid: %1")
+        text += QString("\nSurfaces: %1  |  Max |p(x,y)|: %2")
+                    .arg(m_surface->surfaceCount())
                     .arg(m_surface->maxAbsValue(), 0, 'g', 4);
     }
     m_summaryLabel->setText(text);
 }
 
-void MainWindow::syncPointsList() {
-    const int prevRow = m_plane->selectedIndex();
+void MainWindow::syncPointsList(const QVector<int> &restoreSelection) {
     m_syncingSelection = true;
     m_pointsList->clear();
     const auto &pts = m_plane->points();
     for (int i = 0; i < pts.size(); ++i) {
-        m_pointsList->addItem(QString("%1:  (%2, %3)")
-                                  .arg(i + 1)
-                                  .arg(pts[i].x(), 0, 'f', 3)
-                                  .arg(pts[i].y(), 0, 'f', 3));
+        auto *item = new QListWidgetItem(
+            QString("%1:  (%2, %3)")
+                .arg(i + 1)
+                .arg(pts[i].x(), 0, 'f', 3)
+                .arg(pts[i].y(), 0, 'f', 3),
+            m_pointsList);
+        if (restoreSelection.contains(i)) {
+            item->setSelected(true);
+        }
     }
-    if (prevRow >= 0 && prevRow < pts.size()) {
-        m_pointsList->setCurrentRow(prevRow);
-    }
-    m_removeBtn->setEnabled(prevRow >= 0);
+    m_removeBtn->setEnabled(!m_pointsList->selectedItems().isEmpty());
     m_syncingSelection = false;
 }
 
@@ -352,13 +404,12 @@ void MainWindow::solveLip() {
     const auto &qtPoints = m_plane->points();
     m_surface->setInterpolationPoints(qtPoints);
 
-    // Preserve currently selected monomial if still present after re-solve.
-    Multi_index prevMonomial;
-    bool hasPrevMonomial = false;
-    const int prevRow = m_monomialList->currentRow();
-    if (prevRow >= 0 && prevRow < static_cast<int>(m_errorKeys.size())) {
-        prevMonomial = m_errorKeys[prevRow];
-        hasPrevMonomial = true;
+    // Preserve previously selected error monomial keys across re-solve.
+    std::vector<Multi_index> prevKeys;
+    for (int i = 0; i < m_monomialList->count(); ++i) {
+        if (m_monomialList->item(i)->isSelected() && i < static_cast<int>(m_errorKeys.size())) {
+            prevKeys.push_back(m_errorKeys[i]);
+        }
     }
 
     if (qtPoints.isEmpty()) {
@@ -367,7 +418,7 @@ void MainWindow::solveLip() {
         m_monomialList->clear();
         m_polyExprEdit->clear();
         m_summaryLabel->setText("Points: 0");
-        m_surface->clearSurface("Place points on the plane to solve LIP\nand inspect monomial error surfaces");
+        m_surface->clearSurface("Place points on the plane to solve LIP\nand inspect Lagrange or error surfaces");
         statusBar()->showMessage("No points placed.");
         return;
     }
@@ -384,7 +435,7 @@ void MainWindow::solveLip() {
         lip->solve();
         m_lip = std::move(lip);
 
-        refreshMonomialList(hasPrevMonomial ? &prevMonomial : nullptr);
+        refreshMonomialList(prevKeys);
         const bool valid = m_lip->validate_results();
         statusBar()->showMessage(
             QString("Solved with %1 (%2 points, max degree %3, %4).")
@@ -403,64 +454,132 @@ void MainWindow::solveLip() {
     }
 }
 
-void MainWindow::refreshMonomialList(const Multi_index *preferred) {
-    m_monomialList->blockSignals(true);
+void MainWindow::refreshMonomialList(const std::vector<Multi_index> &preferredKeys) {
+    m_syncingSelection = true;
     m_monomialList->clear();
     m_errorKeys.clear();
 
     if (!m_lip || m_lip->errors.empty()) {
-        m_monomialList->blockSignals(false);
-        m_polyExprEdit->clear();
-        m_surface->clearSurface("No non-zero error monomials available.");
+        m_syncingSelection = false;
+        updateDisplayedSurfaces();
         return;
     }
 
-    int selectRow = 0;
-    int row = 0;
+    int restoredCount = 0;
     for (const auto &entry : m_lip->errors) {
         m_errorKeys.push_back(entry.first);
-        m_monomialList->addItem(formatMonomial(entry.first));
-        if (preferred && entry.first == *preferred) {
-            selectRow = row;
+        auto *item = new QListWidgetItem(formatMonomial(entry.first), m_monomialList);
+        const bool matched = std::any_of(preferredKeys.begin(), preferredKeys.end(),
+                                         [&](const Multi_index &k) { return k == entry.first; });
+        if (matched) {
+            item->setSelected(true);
+            ++restoredCount;
         }
-        ++row;
     }
 
-    m_monomialList->setCurrentRow(selectRow);
-    m_monomialList->blockSignals(false);
-    displaySelectedErrorSurface();
+    // If nothing is selected in either list on first load, select the first error monomial.
+    if (restoredCount == 0 && m_pointsList->selectedItems().isEmpty() && m_monomialList->count() > 0) {
+        m_monomialList->item(0)->setSelected(true);
+    }
+
+    m_syncingSelection = false;
+    updateDisplayedSurfaces();
 }
 
-void MainWindow::displaySelectedErrorSurface() {
+Polynomial *MainWindow::findLagrangeForPoint(const QPointF &pt) const {
     if (!m_lip) {
+        return nullptr;
+    }
+    const Point target(point_t{pt.x(), pt.y()});
+    for (const auto &lagrange : m_lip->lagranges) {
+        if (lagrange->is_set() && lagrange->point == target) {
+            return lagrange->get_polynomial();
+        }
+    }
+    return nullptr;
+}
+
+void MainWindow::updateDisplayedSurfaces() {
+    if (!m_lip) {
+        m_polyExprEdit->clear();
+        m_surface->clearSurface("Place points on the plane to solve LIP\nand inspect Lagrange or error surfaces");
         return;
     }
-    const int row = m_monomialList->currentRow();
-    if (row < 0 || row >= static_cast<int>(m_errorKeys.size())) {
+
+    QVector<SurfacePlotWidget::SurfaceSpec> specs;
+    QStringList exprLines;
+    int colorIdx = 0;
+
+    // 1. Selected interpolating points -> Lagrange polynomials
+    const auto &pts = m_plane->points();
+    for (int i = 0; i < m_pointsList->count() && i < pts.size(); ++i) {
+        if (!m_pointsList->item(i)->isSelected()) {
+            continue;
+        }
+        Polynomial *lagPoly = findLagrangeForPoint(pts[i]);
+        if (!lagPoly) {
+            continue;
+        }
+        const QString label = QString("L%1 (%2, %3)")
+                                  .arg(i + 1)
+                                  .arg(pts[i].x(), 0, 'f', 2)
+                                  .arg(pts[i].y(), 0, 'f', 2);
+        const std::string_view expr = lagPoly->describe();
+        exprLines.append(QString("%1:\n  %2")
+                             .arg(label)
+                             .arg(QString::fromUtf8(expr.data(), static_cast<int>(expr.size()))));
+
+        SurfacePlotWidget::SurfaceSpec spec;
+        spec.label = label;
+        spec.color = paletteColor(colorIdx++);
+        spec.hasHighlightPoint = true;
+        spec.highlightPoint = pts[i];
+        spec.fn = [lagPoly](double x, double y) -> double {
+            Point pt(point_t{x, y});
+            return lagPoly->evaluate(pt);
+        };
+        specs.append(std::move(spec));
+    }
+
+    // 2. Selected error monomials -> Error polynomials
+    for (int i = 0; i < m_monomialList->count() && i < static_cast<int>(m_errorKeys.size()); ++i) {
+        if (!m_monomialList->item(i)->isSelected()) {
+            continue;
+        }
+        const Multi_index &key = m_errorKeys[i];
+        auto it = m_lip->errors.find(key);
+        if (it == m_lip->errors.end() || !it->second) {
+            continue;
+        }
+        Polynomial *errorPoly = it->second.get();
+        const QString monoShort = formatMonomial(key).section("   ", 0, 0).trimmed();
+        const QString label = QString("e(%1, %2)  [%3]")
+                                  .arg(key.get_value(0))
+                                  .arg(key.dimension() > 1 ? key.get_value(1) : 0)
+                                  .arg(monoShort);
+        const std::string_view expr = errorPoly->describe();
+        exprLines.append(QString("%1:\n  %2")
+                             .arg(label)
+                             .arg(QString::fromUtf8(expr.data(), static_cast<int>(expr.size()))));
+
+        SurfacePlotWidget::SurfaceSpec spec;
+        spec.label = label;
+        spec.color = paletteColor(colorIdx++);
+        spec.fn = [errorPoly](double x, double y) -> double {
+            Point pt(point_t{x, y});
+            return errorPoly->evaluate(pt);
+        };
+        specs.append(std::move(spec));
+    }
+
+    m_polyExprEdit->setPlainText(exprLines.join("\n\n"));
+
+    if (specs.isEmpty()) {
+        m_surface->clearSurface("Select interpolating point(s) or error monomial(s)\nto inspect polynomial surfaces");
         return;
     }
 
-    const Multi_index &key = m_errorKeys[row];
-    auto it = m_lip->errors.find(key);
-    if (it == m_lip->errors.end() || !it->second) {
-        return;
-    }
-
-    Polynomial *errorPoly = it->second.get();
-    const QString monoLabel = formatMonomial(key);
-    const std::string_view expr = errorPoly->describe();
-    m_polyExprEdit->setPlainText(QString::fromUtf8(expr.data(), static_cast<int>(expr.size())));
-
-    auto fn = [errorPoly](double x, double y) -> double {
-        Point pt(point_t{x, y});
-        return errorPoly->evaluate(pt);
-    };
-
-    m_surface->setSurfaceFunction(
-        fn,
-        QString("Interpolation Error for %1").arg(monoLabel),
-        m_plane->minCoord(),
-        m_plane->maxCoord());
+    m_surface->setSurfaces(specs, m_plane->minCoord(), m_plane->maxCoord());
 }
 
 QString MainWindow::formatMonomial(const Multi_index &idx) const {

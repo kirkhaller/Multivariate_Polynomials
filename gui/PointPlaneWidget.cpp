@@ -26,6 +26,7 @@ PointPlaneWidget::PointPlaneWidget(QWidget *parent)
 void PointPlaneWidget::setPoints(const QVector<QPointF> &points) {
     m_points = points;
     m_selectedIndex = -1;
+    m_selectedIndices.clear();
     m_draggingIndex = -1;
     m_hoveredIndex = -1;
     emit selectionChanged(m_selectedIndex);
@@ -37,11 +38,26 @@ void PointPlaneWidget::setSelectedIndex(int index) {
     if (index < -1 || index >= m_points.size()) {
         index = -1;
     }
-    if (m_selectedIndex != index) {
+    const QVector<int> next = (index >= 0) ? QVector<int>{index} : QVector<int>{};
+    if (m_selectedIndex != index || m_selectedIndices != next) {
         m_selectedIndex = index;
+        m_selectedIndices = next;
         emit selectionChanged(m_selectedIndex);
         update();
     }
+}
+
+void PointPlaneWidget::setSelectedIndices(const QVector<int> &indices) {
+    QVector<int> filtered;
+    for (int idx : indices) {
+        if (idx >= 0 && idx < m_points.size() && !filtered.contains(idx)) {
+            filtered.append(idx);
+        }
+    }
+    std::sort(filtered.begin(), filtered.end());
+    m_selectedIndices = filtered;
+    m_selectedIndex = filtered.isEmpty() ? -1 : filtered.last();
+    update();
 }
 
 void PointPlaneWidget::setSnapToGrid(bool snap) {
@@ -59,9 +75,30 @@ void PointPlaneWidget::setRange(double minCoord, double maxCoord) {
 }
 
 void PointPlaneWidget::removeSelected() {
-    if (m_selectedIndex >= 0 && m_selectedIndex < m_points.size()) {
-        m_points.removeAt(m_selectedIndex);
+    if (!m_selectedIndices.isEmpty()) {
+        removeIndices(m_selectedIndices);
+    } else if (m_selectedIndex >= 0 && m_selectedIndex < m_points.size()) {
+        removeIndices({m_selectedIndex});
+    }
+}
+
+void PointPlaneWidget::removeIndices(const QVector<int> &indices) {
+    if (indices.isEmpty()) {
+        return;
+    }
+    QVector<int> sorted = indices;
+    std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+    bool changed = false;
+    for (int idx : sorted) {
+        if (idx >= 0 && idx < m_points.size()) {
+            m_points.removeAt(idx);
+            changed = true;
+        }
+    }
+    if (changed) {
         m_selectedIndex = -1;
+        m_selectedIndices.clear();
         m_draggingIndex = -1;
         m_hoveredIndex = -1;
         emit selectionChanged(m_selectedIndex);
@@ -76,6 +113,7 @@ void PointPlaneWidget::clearAll() {
     }
     m_points.clear();
     m_selectedIndex = -1;
+    m_selectedIndices.clear();
     m_draggingIndex = -1;
     m_hoveredIndex = -1;
     emit selectionChanged(m_selectedIndex);
@@ -217,7 +255,7 @@ void PointPlaneWidget::paintEvent(QPaintEvent *) {
 
     for (int i = 0; i < m_points.size(); ++i) {
         const QPointF sp = worldToScreen(m_points[i]);
-        const bool selected = (i == m_selectedIndex);
+        const bool selected = (i == m_selectedIndex) || m_selectedIndices.contains(i);
         const bool hovered = (i == m_hoveredIndex);
 
         if (selected) {
@@ -257,17 +295,7 @@ void PointPlaneWidget::mousePressEvent(QMouseEvent *event) {
 
     if (event->button() == Qt::RightButton) {
         if (hit >= 0) {
-            m_points.removeAt(hit);
-            if (m_selectedIndex == hit) {
-                m_selectedIndex = -1;
-            } else if (m_selectedIndex > hit) {
-                --m_selectedIndex;
-            }
-            m_draggingIndex = -1;
-            m_hoveredIndex = -1;
-            emit selectionChanged(m_selectedIndex);
-            emit pointsChanged();
-            update();
+            removeIndices({hit});
         }
         return;
     }
@@ -275,6 +303,7 @@ void PointPlaneWidget::mousePressEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
         if (hit >= 0) {
             m_selectedIndex = hit;
+            m_selectedIndices = {hit};
             m_draggingIndex = hit;
             emit selectionChanged(m_selectedIndex);
             update();
@@ -283,6 +312,7 @@ void PointPlaneWidget::mousePressEvent(QMouseEvent *event) {
             if (!isDuplicate(wp)) {
                 m_points.append(wp);
                 m_selectedIndex = m_points.size() - 1;
+                m_selectedIndices = {m_selectedIndex};
                 m_draggingIndex = m_selectedIndex;
                 emit selectionChanged(m_selectedIndex);
                 emit pointsChanged();
